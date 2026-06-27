@@ -1,0 +1,90 @@
+name: Build V8 for Android ARM64 (Termux)
+
+on:
+  workflow_dispatch:  # You manually trigger this
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build-v8-android.yml'
+
+jobs:
+  build-v8-android:
+    name: Build V8 ARM64 for Termux
+    runs-on: ubuntu-latest  # GitHub's free x86_64 runner
+    
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            curl \
+            git \
+            python3 \
+            python3-pip \
+            ninja-build \
+            pkg-config \
+            build-essential \
+            cmake \
+            unzip \
+            wget
+
+      - name: Download Android NDK
+        run: |
+          wget https://dl.google.com/android/repository/android-ndk-r26d-linux.zip
+          unzip android-ndk-r26d-linux.zip
+          echo "ANDROID_NDK_HOME=$PWD/android-ndk-r26d" >> $GITHUB_ENV
+          echo "$PWD/android-ndk-r26d/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_PATH
+
+      - name: Download depot_tools
+        run: |
+          git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git
+          echo "$PWD/depot_tools" >> $GITHUB_PATH
+
+      - name: Fetch V8 Source
+        run: |
+          mkdir -p v8-build
+          cd v8-build
+          fetch v8
+          cd v8
+          git checkout 12.3.219  # Stable version
+
+      - name: Configure V8 for Android ARM64
+        run: |
+          cd v8-build/v8
+          gn gen out/android.arm64.release --args='
+            is_debug=false
+            target_os="android"
+            target_cpu="arm64"
+            v8_monolithic=true
+            v8_use_external_startup_data=false
+            use_custom_libcxx=false
+            treat_warnings_as_errors=false
+            is_component_build=false
+            android_ndk_root="'"$ANDROID_NDK_HOME"'"'
+          '
+
+      - name: Build V8
+        run: |
+          cd v8-build/v8
+          ninja -C out/android.arm64.release v8_monolith
+
+      - name: Package Artifacts
+        run: |
+          mkdir -p v8-artifacts/include
+          cp v8-build/v8/out/android.arm64.release/obj/libv8_monolith.a v8-artifacts/
+          cp -r v8-build/v8/include v8-artifacts/
+          
+          # Verify the file
+          ls -la v8-artifacts/
+          file v8-artifacts/libv8_monolith.a
+          echo "=== Build Complete ==="
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: v8-android-arm64
+          path: v8-artifacts/
+          retention-days: 30  # Keep for 30 days
